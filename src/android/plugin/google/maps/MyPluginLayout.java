@@ -14,6 +14,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.AbsoluteLayout;
 import android.widget.FrameLayout;
@@ -92,6 +93,20 @@ public class MyPluginLayout extends FrameLayout implements ViewTreeObserver.OnSc
         if (drawRect == null || drawRect.left == 0 && drawRect.top == 0 && drawRect.width() == 0 && drawRect.height() == 0) {
 
           continue;
+        }
+
+        // On recent Android/cordova-android versions the layout request of the map view can get stuck
+        // halfway up the hierarchy (an ancestor keeps PFLAG_FORCE_LAYOUT but its parent does not),
+        // so the map view is never laid out and stays at 0x0 (black map).
+        // Mark the whole ancestor chain and request the layout from the DecorView.
+        View overlayView = pluginOverlay.getView();
+        if (overlayView.getWidth() == 0 && drawRect.width() > 0 && overlayView.getParent() != null) {
+          ViewParent overlayParent = overlayView.getParent();
+          while (overlayParent instanceof View) {
+            ((View) overlayParent).forceLayout();
+            overlayParent = overlayParent.getParent();
+          }
+          mActivity.getWindow().getDecorView().requestLayout();
         }
 
         int width = (int)drawRect.width();

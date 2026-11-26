@@ -13,6 +13,11 @@ var MAX_EXECUTE_CNT = 10;
 var _lastGetMapExecuted = 0;
 var _isResizeMapExecuting = false;
 
+// If a blocking (sync) method never gets its native callback (e.g. a camera animation that is
+// never finished nor cancelled), the whole queue would wait forever. Release it after this time.
+// getMap is excluded because a late map creation must still be handled.
+var SYNC_TIMEOUT_MS = 10000;
+
 // This flag becomes true when the page will be unloaded.
 var _stopRequested = false;
 
@@ -41,13 +46,21 @@ function execCmd(success, error, pluginName, methodName, args, execOptions) {
   }
 
   // Push the method into the commandQueue(FIFO) at once.
-  commandQueue.push({
+  var command = {
     'execOptions': execOptions,
-    'args': [
+    'finished': false,
+    'watchdog': null
+  };
+  command.args = [
       function() {
         //-------------------------------
         // success callback
         //-------------------------------
+        if (command.finished) {
+          return;
+        }
+        command.finished = true;
+        clearTimeout(command.watchdog);
 
         if (methodName === 'resizeMap') {
           _isResizeMapExecuting = false;
@@ -84,6 +97,11 @@ function execCmd(success, error, pluginName, methodName, args, execOptions) {
         //-------------------------------
         // error callback
         //-------------------------------
+        if (command.finished) {
+          return;
+        }
+        command.finished = true;
+        clearTimeout(command.watchdog);
         if (methodName === 'resizeMap') {
           _isResizeMapExecuting = false;
         }
@@ -100,8 +118,30 @@ function execCmd(success, error, pluginName, methodName, args, execOptions) {
         _executingCnt--;
         common.nextTick(_exec);
       },
-      pluginName, methodName, args]
-  });
+      pluginName, methodName, args];
+
+  // Called by the watchdog when a sync method does not answer in time.
+  command.onTimeout = function() {
+    if (command.finished) {
+      return;
+    }
+    command.finished = true;
+    console.warn('[timeout]' + pluginName + '.' + methodName + ', releasing the command queue.');
+    if (methodName === 'resizeMap') {
+      _isResizeMapExecuting = false;
+    }
+    if (methodName === _isWaitMethod) {
+      _isWaitMethod = null;
+    }
+    if (!_stopRequested && error) {
+      common.nextTick(function() {
+        error.call(overlay, 'timeout');
+      });
+    }
+    _executingCnt--;
+    common.nextTick(_exec);
+  };
+  commandQueue.push(command);
 
   // In order to execute all methods in safe,
   // the maps plugin limits the number of execution in a moment to 10.
@@ -163,6 +203,9 @@ function _exec() {
     if (commandParams.execOptions.sync) {
       _isWaitMethod = methodName;
       cordova_exec.apply(this, commandParams.args);
+      if (methodName !== 'getMap' && !commandParams.finished) {
+        commandParams.watchdog = setTimeout(commandParams.onTimeout, SYNC_TIMEOUT_MS);
+      }
       break;
     }
     cordova_exec.apply(this, commandParams.args);
