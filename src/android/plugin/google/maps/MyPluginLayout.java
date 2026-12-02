@@ -111,8 +111,10 @@ public class MyPluginLayout extends FrameLayout implements ViewTreeObserver.OnSc
 
         int width = (int)drawRect.width();
         int height = (int)drawRect.height();
-        int x = (int) drawRect.left;
-        int y = (int) drawRect.top + scrollY;
+        // cordova-android 15 baja el WebView con un margen (barra de estado); el mapa
+        // se ubica en la capa del plugin, que empieza en 0, así que se suma ese margen.
+        int x = (int) drawRect.left + browserView.getLeft();
+        int y = (int) drawRect.top + scrollY + browserView.getTop();
 
 
 
@@ -640,7 +642,10 @@ public class MyPluginLayout extends FrameLayout implements ViewTreeObserver.OnSc
       Iterator<Map.Entry<String, IPluginView>> iterator =  pluginOverlays.entrySet().iterator();
       Entry<String, IPluginView> entry;
 
-      PointF clickPoint = new PointF(event.getX(), event.getY());
+      // El toque llega en coordenadas de la capa del plugin (empieza en 0); los rectángulos
+      // del HTML están en coordenadas del WebView, que cordova-android 15 desplaza por la
+      // barra de estado. Se resta ese desplazamiento para compararlos en el mismo sistema.
+      PointF clickPoint = new PointF(event.getX() - browserView.getLeft(), event.getY() - browserView.getTop());
 
       RectF drawRect;
 
